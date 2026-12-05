@@ -90,6 +90,21 @@ class CompletersTmux(unittest.TestCase):
         self.tmux('send-keys', '-t', 'test:0.0', 'Enter')
         self.wait('auto_cd not inserted', lambda s: self.prompt(s) == 'comp> setopt auto_cd')
 
+    def test_zsh_keeps_reading_keys_while_a_slow_completer_runs(self):
+        """A completer that takes seconds (one reaching a host over ssh) held up every key,
+        cursor moves included, while zsh ran it for the popup."""
+        self.start('zsh', rc_extra="slow() { :; }; _slow() { sleep 3; compadd alpha beta }; compdef _slow slow\n")
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'slow ')
+        self.wait('zsh not asked', lambda s: 'Asking zsh' in self.popup(s))
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'al')
+        self.wait('typing held up by the completer', lambda s: self.prompt(s) == 'comp> slow al', timeout=1.5)
+        self.tmux('send-keys', '-t', 'test:0.0', 'Left')
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'x')
+        self.wait('a cursor move held up by the completer', lambda s: self.prompt(s) == 'comp> slow axl', timeout=1.5)
+        self.tmux('send-keys', '-t', 'test:0.0', 'End', 'BSpace', 'BSpace')
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'l')
+        self.wait('no answer once the completer finished', lambda s: 'alpha' in self.popup(s) and 'beta' not in self.popup(s), timeout=10)
+
     def test_zsh_hooks_stay_quiet_in_a_child_shell(self):
         """Issue #67: zsh-autosuggestions' completion strategy edits the line in a zpty child,
         which inherits lig's hooks; its line isn't the one being typed."""
