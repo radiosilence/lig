@@ -105,6 +105,14 @@ class CompletersTmux(unittest.TestCase):
         self.tmux('send-keys', '-t', 'test:0.0', '-l', 'l')
         self.wait('no answer once the completer finished', lambda s: 'alpha' in self.popup(s) and 'beta' not in self.popup(s), timeout=10)
 
+    def test_zsh_answer_for_less_of_the_word_stands_in_while_zsh_works(self):
+        """Typing on in a word shows the shorter word's answer, narrowed, until zsh answers."""
+        self.start('zsh', rc_extra="slow() { :; }; _slow() { sleep 2; compadd alpha alfalfa beta }; compdef _slow slow\n")
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'slow ')
+        self.wait('no answer from zsh', lambda s: 'alfalfa' in self.popup(s) and 'beta' in self.popup(s), timeout=10)
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'alp')
+        self.wait('the earlier answer did not stand in', lambda s: 'alpha' in self.popup(s) and 'Asking' not in self.popup(s), timeout=1)
+
     def test_zsh_hooks_stay_quiet_in_a_child_shell(self):
         """Issue #67: zsh-autosuggestions' completion strategy edits the line in a zpty child,
         which inherits lig's hooks; its line isn't the one being typed."""
@@ -143,8 +151,8 @@ class CompletersTmux(unittest.TestCase):
             "precmd_functions+=(_plugin_load)\n"
         )
         cases = {
-            'loaded later': ('', 'orig-*,beep,run-help,set-local-history,which-command,yank,yank-pop,zle-*,_lig_insert'),
-            "the user's own list": ("ZSH_AUTOSUGGEST_IGNORE_WIDGETS=(mine)\n", 'mine,_lig_insert'),
+            'loaded later': ('', 'orig-*,beep,run-help,set-local-history,which-command,yank,yank-pop,zle-*,_lig_insert,_lig_ask,_lig_capture'),
+            "the user's own list": ("ZSH_AUTOSUGGEST_IGNORE_WIDGETS=(mine)\n", 'mine,_lig_insert,_lig_ask,_lig_capture'),
         }
         for name, (own, expected) in cases.items():
             with self.subTest(name):

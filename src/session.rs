@@ -40,6 +40,8 @@ const INSERT_KEY: &str = "\x1b[9147~";
 const ZSH_COMPLETE_KEY: &[u8] = b"\x1b[9148~";
 /// How long zsh or bash has to answer that before it's asked once more.
 const SHELL_ANSWER_WAIT: Duration = Duration::from_secs(2);
+/// How many of the shell's answers are kept, to reuse and to stand in for a longer word.
+const SHELL_ANSWERS_KEPT: usize = 32;
 /// Ctrl+Alt+Shift+F12: the insert key of fish and PowerShell.
 const SNAPSHOT_INSERT_KEY: &str = "\x1b[24;8~";
 /// Ctrl+Alt+Shift+F11: asks PowerShell for its line (fish gets `SIGUSR1`).
@@ -2238,11 +2240,18 @@ impl Session {
                 if self.shell_unanswered.is_empty() {
                     self.shell_asked_at = None;
                 }
-                self.env.shell_answer = Some(std::sync::Arc::new((line, items)));
+                let mut answers: Vec<_> =
+                    self.env.shell_answers.iter().filter(|(_, a)| a.0 != line).cloned().collect();
+                answers.push((Instant::now(), std::sync::Arc::new((line, items))));
+                let drop = answers.len().saturating_sub(SHELL_ANSWERS_KEPT);
+                answers.drain(..drop);
+                self.env.shell_answers = std::sync::Arc::new(answers);
                 self.items_line.clear();
                 self.request();
             }
             Msg::Ran { status, command } => {
+                // A command can change what the shell would offer (files, folders, state).
+                self.env.shell_answers = Default::default();
                 // A leading space keeps a command out, as the shells' `ignorespace` options do.
                 if (status == 0 || !self.cfg.behavior.history_success_only)
                     && !command.starts_with(' ')
@@ -2327,7 +2336,12 @@ impl Session {
     fn loading_wake(&self) -> Option<Instant> {
         let (line, _, since) = self.loading.as_ref()?;
         let at = *since + LOADING_DELAY;
-        (*line == self.line && Instant::now() < at).then_some(at)
+        if *line != self.line {
+            return None;
+        }
+        // Shown: wake to turn its spinner.
+        let now = Instant::now();
+        if now < at { Some(at) } else { self.loading_message().map(|_| now + crate::popup::SPINNER_STEP) }
     }
 
     /// When to wake up to take down suggestions kept for an older line.
