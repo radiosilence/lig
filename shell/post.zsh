@@ -180,7 +180,8 @@ if [[ -o interactive && -z "$LIG_DISABLE" && -n "$LIG_TTY" && "$LIG_TTY" == "$TT
     CURSOR=$_lig_ask_cursor
     builtin zle _lig_capture_matches
     command stty -onlcr -ocrnl </dev/tty 2>/dev/null
-    builtin print -rn -- $'\0'"${(pj:\x1e:)_lig_matches}"$'\0'
+    # The newline ends a line-wise read of it.
+    builtin print -r -- $'\0'"${(pj:\x1e:)_lig_matches}"$'\0'
   }
   builtin zle -N _lig_capture
   _lig_worker() {
@@ -192,15 +193,30 @@ if [[ -o interactive && -z "$LIG_DISABLE" && -n "$LIG_TTY" && "$LIG_TTY" == "$TT
     _complete() { builtin unset 'compstate[vared]'; _lig_vared_complete "$@" }
     vared _lig_ask_buf
   }
+  # A completer that waits for input (ssh asking for a password or about a new host key) has
+  # nobody to answer it on the zpty: past the deadline the answer is empty.
+  typeset -g LIG_SHELL_ASK_TIMEOUT=${LIG_SHELL_ASK_TIMEOUT:-10}
   _lig_ask_run() {
-    builtin zmodload zsh/zpty 2>/dev/null || return
-    local out
+    builtin zmodload zsh/zpty zsh/zselect zsh/datetime 2>/dev/null || return
+    # Cancelled: the zpty is in a session of its own, so take it down by name; that hangs up
+    # its terminal, which ends the completer's commands too.
+    builtin trap 'builtin zpty -d _lig_w 2>/dev/null; builtin exit 1' TERM HUP
+    local out= chunk
+    local deadline=$(( EPOCHREALTIME + LIG_SHELL_ASK_TIMEOUT ))
     builtin zpty _lig_w _lig_worker || return
     builtin zpty -w -n _lig_w $'\t'
-    builtin zpty -r _lig_w out '*'$'\0''*'$'\0'
+    while (( EPOCHREALTIME < deadline )); do
+      if builtin zpty -r -t _lig_w chunk; then
+        out+=$chunk
+        [[ $out == *$'\0'*$'\0'* ]] && break
+      else
+        builtin zselect -t 5
+      fi
+    done
     builtin zpty -d _lig_w
+    [[ $out == *$'\0'*$'\0'* ]] || return 0
     out=${out#*$'\0'}
-    builtin print -rn -- "${out%$'\0'}"
+    builtin print -rn -- "${out%%$'\0'*}"
   }
   _lig_ask_cancel() {
     [[ -n $_lig_ask_fd ]] || return 0
@@ -218,6 +234,11 @@ if [[ -o interactive && -z "$LIG_DISABLE" && -n "$LIG_TTY" && "$LIG_TTY" == "$TT
     [[ -z $2 || $2 == hup ]] && IFS= builtin read -rd '' -u $fd out
     builtin exec {fd}<&-
     [[ $fd == $_lig_ask_fd ]] || return 0
+    # A broken pipe is no answer: say nothing, and lig asks again.
+    if [[ -n $2 && $2 != hup ]]; then
+      _lig_ask_fd= _lig_ask_pid= _lig_ask_line=
+      return 0
+    fi
     local line=$_lig_ask_line
     _lig_ask_fd= _lig_ask_pid= _lig_ask_line=
     builtin print -rn -- $'\e]6973;Z;'"${line//[$'\a\e\x1d']/ }"$'\x1d'"${out//[$'\a\e']/ }"$'\a' >>$_lig_out

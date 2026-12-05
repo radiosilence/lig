@@ -429,30 +429,31 @@ impl Engine {
             // zsh and bash answer through the session, from the live shell.
             let live = cx.env.shell.as_deref().map(|s| basename(&s.to_string_lossy()).to_string());
             if let Some(shell) = live.filter(|s| completer == "shell" && matches!(s.as_str(), "zsh" | "bash")) {
-                let ttl = Duration::from_millis(self.cfg.generator_cache_ms);
-                let answers = &cx.env.shell_answers;
+                // At least a second, or with no cache at all an answer would be stale on arrival
+                // and the line asked about again without end.
+                let ttl = Duration::from_millis(self.cfg.generator_cache_ms).max(Duration::from_secs(1));
+                let answers = cx.env.shell_answers.clone();
                 let exact = answers.iter().rev().find(|(_, a)| a.0 == cx.line);
-                if let Some((at, answer)) = exact
-                    && at.elapsed() < ttl
-                {
-                    if answer.1.is_empty() {
-                        continue;
-                    }
-                    let answer = shell_answer(answer);
-                    self.use_answer(answer, cx);
-                    return true;
+                let fresh = exact.filter(|(at, _)| at.elapsed() < ttl);
+                if fresh.is_some_and(|(_, a)| a.1.is_empty()) {
+                    continue;
                 }
-                cx.ask_shell = Some(cx.line.to_string());
-                // While zsh works on this line, an answer for less of the same word stands in:
-                // narrowed by what was typed since, it is what zsh would mostly offer.
-                if let Some((_, answer)) = exact.or_else(|| stand_in(answers, cx.line))
-                    && !answer.1.is_empty()
-                {
-                    let answer = shell_answer(answer);
-                    self.use_answer(answer, cx);
-                    return true;
+                if fresh.is_none() {
+                    cx.ask_shell = Some(cx.line.to_string());
                 }
-                cx.loading.get_or_insert_with(|| format!("Asking {shell}"));
+                // While zsh works on this line, its last answer for it, or one for less of the
+                // same word, stands in: narrowed by what was typed since, it is what zsh would
+                // mostly offer.
+                let shown = fresh.or(exact).or_else(|| stand_in(&answers, cx.line)).filter(|(_, a)| !a.1.is_empty());
+                let Some((_, answer)) = shown else {
+                    cx.loading.get_or_insert_with(|| format!("Asking {shell}"));
+                    return true;
+                };
+                let answer = Answer {
+                    items: answer.1.iter().map(|(n, d)| (n.clone(), d.clone(), false)).collect(),
+                    paths: None,
+                };
+                self.use_answer(answer, cx);
                 return true;
             }
             let Some((argv, vars)) = completer_command(&completer, cx) else { continue };
@@ -1241,10 +1242,6 @@ fn parent_path(raw: &str) -> Option<String> {
         "" | "." | ".." | "~" => format!("{raw}..{SEP}"),
         _ => head.to_string(),
     })
-}
-
-fn shell_answer(answer: &ShellAnswer) -> Answer {
-    Answer { items: answer.1.iter().map(|(n, d)| (n.clone(), d.clone(), false)).collect(), paths: None }
 }
 
 /// The latest answer for this line cut back within the word being typed, if any.

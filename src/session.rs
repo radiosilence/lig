@@ -2240,8 +2240,7 @@ impl Session {
                 if self.shell_unanswered.is_empty() {
                     self.shell_asked_at = None;
                 }
-                let mut answers: Vec<_> =
-                    self.env.shell_answers.iter().filter(|(_, a)| a.0 != line).cloned().collect();
+                let mut answers: Vec<_> = self.env.shell_answers.iter().filter(|(_, a)| a.0 != line).cloned().collect();
                 answers.push((Instant::now(), std::sync::Arc::new((line, items))));
                 let drop = answers.len().saturating_sub(SHELL_ANSWERS_KEPT);
                 answers.drain(..drop);
@@ -2252,6 +2251,7 @@ impl Session {
             Msg::Ran { status, command } => {
                 // A command can change what the shell would offer (files, folders, state).
                 self.env.shell_answers = Default::default();
+                self.shell_asked_again = None;
                 // A leading space keeps a command out, as the shells' `ignorespace` options do.
                 if (status == 0 || !self.cfg.behavior.history_success_only)
                     && !command.starts_with(' ')
@@ -2294,7 +2294,12 @@ impl Session {
                 if self.remote.is_none() {
                     let _ = std::env::set_current_dir(&c);
                 }
-                self.env.cwd = PathBuf::from(c);
+                let cwd = PathBuf::from(c);
+                if cwd != self.env.cwd {
+                    // The shell's answers were for the folder it was in.
+                    self.env.shell_answers = Default::default();
+                }
+                self.env.cwd = cwd;
             }
             Msg::Aliases(a) => self.env.aliases = std::sync::Arc::new(a.into_iter().collect()),
             Msg::Functions(f) => self.env.functions = std::sync::Arc::new(f),
@@ -2339,9 +2344,14 @@ impl Session {
         if *line != self.line {
             return None;
         }
-        // Shown: wake to turn its spinner.
+        // Shown with its icon: wake to turn the spinner.
         let now = Instant::now();
-        if now < at { Some(at) } else { self.loading_message().map(|_| now + crate::popup::SPINNER_STEP) }
+        if now < at {
+            Some(at)
+        } else {
+            let spins = self.cfg.ui.icons != "none" && self.loading_message().is_some();
+            spins.then(|| now + crate::popup::SPINNER_STEP)
+        }
     }
 
     /// When to wake up to take down suggestions kept for an older line.
@@ -2772,12 +2782,7 @@ impl Session {
         // zsh reports its buffer (inline insertions); bash's line is read after its prompt marker.
         let zsh = self.insertion_transport == InsertionTransport::Inline;
         let bash = self.insertion_transport == InsertionTransport::File && self.prompt_end.is_some();
-        if !local
-            || !(zsh || bash)
-            || !self.editing
-            || line != self.line
-            || self.shell_asked.as_deref() == Some(line.as_str())
-        {
+        if !local || !(zsh || bash) || !self.editing || line != self.line || self.shell_unanswered.contains(&line) {
             return;
         }
         self.shell_unanswered.push(line.clone());
@@ -2804,6 +2809,7 @@ impl Session {
         crate::log("asking the shell again");
         self.shell_asked_again = Some(line.clone());
         self.shell_asked = None;
+        self.shell_unanswered.retain(|asked| *asked != line);
         self.ask_shell(line.clone());
         // Not asked (no longer editing): still the line asked about, not one to ask about anew.
         self.shell_asked.get_or_insert(line);

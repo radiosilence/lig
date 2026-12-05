@@ -113,6 +113,34 @@ class CompletersTmux(unittest.TestCase):
         self.tmux('send-keys', '-t', 'test:0.0', '-l', 'alp')
         self.wait('the earlier answer did not stand in', lambda s: 'alpha' in self.popup(s) and 'Asking' not in self.popup(s), timeout=1)
 
+    def stray(self, marker):
+        return subprocess.run(['pgrep', '-f', f'sleep {marker}'], capture_output=True, text=True).stdout.split()
+
+    def test_zsh_stops_the_completer_when_the_line_is_accepted(self):
+        """Cancelling an ask takes down what its completer started, not just the forked shell."""
+        self.start('zsh', rc_extra="slow() { :; }; _slow() { command sleep 31.7; compadd alpha }; compdef _slow slow\n")
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'slow ')
+        self.wait('zsh not asked', lambda s: 'Asking zsh' in self.popup(s))
+        self.wait('the completer never started', lambda s: self.stray('31.7'), timeout=3)
+        self.tmux('send-keys', '-t', 'test:0.0', 'C-u', 'Enter')
+        deadline = time.monotonic() + 3
+        while self.stray('31.7') and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertEqual(self.stray('31.7'), [], 'the completer outlived its ask')
+
+    def test_zsh_gives_up_on_a_completer_past_the_deadline(self):
+        """A completer waiting for input nobody can give (ssh asking for a password) ends in an
+        empty answer, not a spinner for good."""
+        rc = "LIG_SHELL_ASK_TIMEOUT=1\nslow() { :; }; _slow() { command sleep 32.7; compadd alpha }; compdef _slow slow\n"
+        self.start('zsh', rc_extra=rc)
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'slow ')
+        self.wait('zsh not asked', lambda s: 'Asking zsh' in self.popup(s))
+        self.wait('still asking past the deadline', lambda s: 'Asking zsh' not in self.popup(s), timeout=4)
+        deadline = time.monotonic() + 3
+        while self.stray('32.7') and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertEqual(self.stray('32.7'), [], 'the completer outlived the deadline')
+
     def test_zsh_hooks_stay_quiet_in_a_child_shell(self):
         """Issue #67: zsh-autosuggestions' completion strategy edits the line in a zpty child,
         which inherits lig's hooks; its line isn't the one being typed."""
