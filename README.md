@@ -10,6 +10,11 @@
   zsh, bash, fish, nushell, PowerShell and cmd, on Linux, macOS and Windows. Written in Rust.
 </p>
 
+> **This is radiosilence's fork of [KevenGoncalves/lig](https://github.com/KevenGoncalves/lig).**
+> It carries changes not yet upstream (see [CHANGELOG.md](CHANGELOG.md)) and releases on its own:
+> merging a release pull request publishes static Linux and macOS binaries to a GitHub release,
+> installed with `mise use github:radiosilence/lig`. The install methods below are upstream's.
+
 <p align="center">
   <a href="https://github.com/KevenGoncalves/lig/releases/latest"><img src="https://img.shields.io/github/v/release/KevenGoncalves/lig" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/KevenGoncalves/lig" alt="MIT license"></a>
