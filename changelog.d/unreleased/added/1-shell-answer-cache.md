@@ -1,0 +1,1 @@
+- **The shell's answers are cached, and stand in while it works.** An answer for the same line is reused for `behavior.generator_cache_ms`; while zsh works on a longer word, the answer for the shorter one is shown, narrowed, instead of an empty popup. The loading message has a spinner.
