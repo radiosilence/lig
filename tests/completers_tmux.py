@@ -113,6 +113,15 @@ class CompletersTmux(unittest.TestCase):
         self.tmux('send-keys', '-t', 'test:0.0', '-l', 'alp')
         self.wait('the earlier answer did not stand in', lambda s: 'alpha' in self.popup(s) and 'Asking' not in self.popup(s), timeout=1)
 
+    def test_zsh_match_with_a_space_is_quoted_once(self):
+        """zsh hands its matches over quoted; lig quoted them again, so `two words` went in as
+        `two\\\\\\ words` and the next completion found nothing."""
+        self.start('zsh', rc_extra="ligq() { :; }; _ligq() { compadd 'two words' }; compdef _ligq ligq\n")
+        self.tmux('send-keys', '-t', 'test:0.0', '-l', 'ligq tw')
+        self.wait('no match from zsh', lambda s: 'two words' in self.popup(s))
+        self.tmux('send-keys', '-t', 'test:0.0', 'Enter')
+        self.wait('not inserted quoted once', lambda s: self.prompt(s) == 'comp> ligq two\\ words')
+
     def stray(self, marker):
         return subprocess.run(['pgrep', '-f', f'sleep {marker}'], capture_output=True, text=True).stdout.split()
 

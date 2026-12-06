@@ -1,0 +1,1 @@
+- **zsh's matches are quoted once.** lig read zsh's matches with `compadd -A`, which gives them already quoted, then quoted them again on insertion, so a name with a space went in as `Person\\\ of` and the next completion found nothing.
